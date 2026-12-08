@@ -38,10 +38,8 @@ jobs:
           node -e '
             const fs = require("fs");
             let code = fs.readFileSync("vite.config.ts", "utf8");
-            // 移除獨立成行的 /* 或 */
             code = code.replace(/^\s*\/\*+\s*$/gm, "");
             code = code.replace(/^\s*\*+\/\s*$/gm, "");
-            // 移除 VitePWA(...) 呼叫區塊（含尾端逗號）
             const idx = code.indexOf("VitePWA(");
             if (idx !== -1) {
               let start = idx;
@@ -64,11 +62,28 @@ jobs:
               if (code[end] === "\n") end++;
               code = code.slice(0, start) + code.slice(end);
             }
-            // 再次清理殘留的 /* 或 */
             code = code.replace(/^\s*\/\*+\s*$/gm, "");
             code = code.replace(/^\s*\*+\/\s*$/gm, "");
+
+            const stubPlugin = `
+{
+  name: "virtual-pwa-register-stub",
+  resolveId(id) {
+    if (id === "virtual:pwa-register" || id === "virtual:pwa-register/vue") return "\\0" + id;
+  },
+  load(id) {
+    if (id === "\\0virtual:pwa-register" || id === "\\0virtual:pwa-register/vue") {
+      return "export const registerSW = () => () => {}; export const useRegisterSW = () => ({ needRefresh: [false, () => {}], offlineReady: [false, () => {}], updateServiceWorker: async () => {} });";
+    }
+  }
+}`;
+
+            if (code.includes("plugins: [")) {
+              code = code.replace("plugins: [", "plugins: [" + stubPlugin + ",");
+            }
             fs.writeFileSync("vite.config.ts", code);
           '
+
 
 
       - name: Setup Java 17
