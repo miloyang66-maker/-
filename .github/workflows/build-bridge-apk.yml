@@ -111,6 +111,16 @@ jobs:
             const Share = cap && cap.Plugins && cap.Plugins.Share;
             if (!Filesystem) return;
 
+            const blobMap = new Map();
+            const origCreateObjectURL = URL.createObjectURL.bind(URL);
+            URL.createObjectURL = function (obj) {
+              const url = origCreateObjectURL(obj);
+              try {
+                if (obj instanceof Blob) blobMap.set(url, obj);
+              } catch (_) {}
+              return url;
+            };
+
             function blobToBase64(blob) {
               return new Promise((resolve, reject) => {
                 const reader = new FileReader();
@@ -145,16 +155,38 @@ jobs:
               }
             }
 
+            async function handleUrlDownload(href, suggestedName) {
+              if (!href) return false;
+              let blob = blobMap.get(href);
+              if (!blob) {
+                const resp = await fetch(href);
+                blob = await resp.blob();
+              }
+              const cleanName = suggestedName || decodeURIComponent(href.split('/').pop() || '').split('?')[0];
+              await saveAndShareBlob(blob, cleanName);
+              return true;
+            }
+
+            const origClick = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function () {
+              if (this.hasAttribute('download') || (this.href && this.href.startsWith('blob:'))) {
+                handleUrlDownload(this.href, this.getAttribute('download')).catch((e) => {
+                  console.error('Anchor click intercept failed:', e);
+                });
+                return;
+              }
+              return origClick.apply(this, arguments);
+            };
+
             document.addEventListener('click', async (e) => {
-              const anchor = e.target && e.target.closest ? e.target.closest('a[download]') : null;
+              const anchor = e.target && e.target.closest ? e.target.closest('a') : null;
               if (!anchor || !anchor.href) return;
+              const isDownload = anchor.hasAttribute('download') || anchor.href.startsWith('blob:');
+              if (!isDownload) return;
               e.preventDefault();
               e.stopPropagation();
               try {
-                const resp = await fetch(anchor.href);
-                const blob = await resp.blob();
-                const filename = anchor.getAttribute('download') || anchor.href.split('/').pop();
-                await saveAndShareBlob(blob, filename);
+                await handleUrlDownload(anchor.href, anchor.getAttribute('download'));
               } catch (err) {
                 console.error('Native download bridge error:', err);
               }
@@ -183,6 +215,7 @@ jobs:
           patchHtml(".");
           EOF
           node /tmp/inject_download_bridge.cjs
+
 
       - name: Setup Capacitor Android
         run: |
