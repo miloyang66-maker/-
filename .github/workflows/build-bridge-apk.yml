@@ -16,12 +16,10 @@ jobs:
 
       - name: Unzip project archive
         run: |
-          ls -la
           for z in *.zip; do
             [ -e "$z" ] && unzip -o "$z" && rm -f "$z"
           done
           PKG_PATH=$(find . -maxdepth 4 -name "package.json" -not -path "./node_modules/*" | head -n 1)
-          echo "Found package.json at: $PKG_PATH"
           if [ -n "$PKG_PATH" ]; then
             PROJ_DIR=$(dirname "$PKG_PATH")
             if [ "$PROJ_DIR" != "." ]; then
@@ -29,12 +27,21 @@ jobs:
               rm -rf "$PROJ_DIR"
             fi
           fi
-          ls -la
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+
+      - name: Fix vite.config.ts for Capacitor APK
+        run: |
+          node -e '
+            const fs = require("fs");
+            let code = fs.readFileSync("vite.config.ts", "utf8");
+            code = code.replace(/\/\*+\s*VitePWA\(/g, "VitePWA(").replace(/\}\)\s*\*+\//g, "})");
+            code = code.replace(/VitePWA\(\{[\s\S]*?\n\s*\}\),?/g, "");
+            fs.writeFileSync("vite.config.ts", code);
+          '
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
