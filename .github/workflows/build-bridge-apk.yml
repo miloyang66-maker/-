@@ -35,56 +35,54 @@ jobs:
 
       - name: Fix vite.config.ts for Capacitor APK
         run: |
-          node -e '
-            const fs = require("fs");
-            let code = fs.readFileSync("vite.config.ts", "utf8");
-            code = code.replace(/^\s*\/\*+\s*$/gm, "");
-            code = code.replace(/^\s*\*+\/\s*$/gm, "");
-            const idx = code.indexOf("VitePWA(");
-            if (idx !== -1) {
-              let start = idx;
-              while (start > 0 && code[start - 1] !== "\n") start--;
-              const openParen = code.indexOf("(", idx);
-              let depth = 0;
-              let end = openParen;
-              for (; end < code.length; end++) {
-                if (code[end] === "(") depth++;
-                else if (code[end] === ")") {
-                  depth--;
-                  if (depth === 0) {
-                    end++;
-                    break;
-                  }
+          cat << 'EOF' > /tmp/patch_vite.cjs
+          const fs = require("fs");
+          let code = fs.readFileSync("vite.config.ts", "utf8");
+          code = code.replace(/^\s*\/\*+\s*$/gm, "");
+          code = code.replace(/^\s*\*+\/\s*$/gm, "");
+          const idx = code.indexOf("VitePWA(");
+          if (idx !== -1) {
+            let start = idx;
+            while (start > 0 && code[start - 1] !== "\n") start--;
+            const openParen = code.indexOf("(", idx);
+            let depth = 0;
+            let end = openParen;
+            for (; end < code.length; end++) {
+              if (code[end] === "(") depth++;
+              else if (code[end] === ")") {
+                depth--;
+                if (depth === 0) {
+                  end++;
+                  break;
                 }
               }
-              if (code[end] === ",") end++;
-              if (code[end] === "\r") end++;
-              if (code[end] === "\n") end++;
-              code = code.slice(0, start) + code.slice(end);
             }
-            code = code.replace(/^\s*\/\*+\s*$/gm, "");
-            code = code.replace(/^\s*\*+\/\s*$/gm, "");
+            if (code[end] === ",") end++;
+            if (code[end] === "\r") end++;
+            if (code[end] === "\n") end++;
+            code = code.slice(0, start) + code.slice(end);
+          }
+          code = code.replace(/^\s*\/\*+\s*$/gm, "");
+          code = code.replace(/^\s*\*+\/\s*$/gm, "");
 
-            const stubPlugin = `
-{
-  name: "virtual-pwa-register-stub",
-  resolveId(id) {
-    if (id === "virtual:pwa-register" || id === "virtual:pwa-register/vue") return "\\0" + id;
-  },
-  load(id) {
-    if (id === "\\0virtual:pwa-register" || id === "\\0virtual:pwa-register/vue") {
-      return "export const registerSW = () => () => {}; export const useRegisterSW = () => ({ needRefresh: [false, () => {}], offlineReady: [false, () => {}], updateServiceWorker: async () => {} });";
-    }
-  }
-}`;
-
-            if (code.includes("plugins: [")) {
-              code = code.replace("plugins: [", "plugins: [" + stubPlugin + ",");
+          const stubPlugin = `{
+            name: "virtual-pwa-register-stub",
+            resolveId(id) {
+              if (id === "virtual:pwa-register" || id === "virtual:pwa-register/vue") return "\\0" + id;
+            },
+            load(id) {
+              if (id === "\\0virtual:pwa-register" || id === "\\0virtual:pwa-register/vue") {
+                return "export const registerSW = () => () => {}; export const useRegisterSW = () => ({ needRefresh: [false, () => {}], offlineReady: [false, () => {}], updateServiceWorker: async () => {} });";
+              }
             }
-            fs.writeFileSync("vite.config.ts", code);
-          '
+          }`;
 
-
+          if (code.includes("plugins: [")) {
+            code = code.replace("plugins: [", "plugins: [" + stubPlugin + ",");
+          }
+          fs.writeFileSync("vite.config.ts", code);
+          EOF
+          node /tmp/patch_vite.cjs
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
