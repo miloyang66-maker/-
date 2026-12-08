@@ -97,12 +97,100 @@ jobs:
           npm install --legacy-peer-deps
           npm run build
 
+      - name: Inject native download & share bridge
+        run: |
+          cat << 'EOF' > /tmp/inject_download_bridge.cjs
+          const fs = require("fs");
+          const path = require("path");
+
+          const bridgeScript = `
+          <script>
+          (function () {
+            const cap = window.Capacitor;
+            const Filesystem = cap && cap.Plugins && cap.Plugins.Filesystem;
+            const Share = cap && cap.Plugins && cap.Plugins.Share;
+            if (!Filesystem) return;
+
+            function blobToBase64(blob) {
+              return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                  const res = String(reader.result || '');
+                  const idx = res.indexOf(',');
+                  resolve(idx >= 0 ? res.slice(idx + 1) : res);
+                };
+                reader.onerror = reject;
+                reader.readAsDataURL(blob);
+              });
+            }
+
+            async function saveAndShareBlob(blob, filename) {
+              const safeName = (filename || ('bridge-export-' + Date.now())).replace(/[\\\\/:*?"<>|]/g, '_');
+              const base64Data = await blobToBase64(blob);
+              const writeRes = await Filesystem.writeFile({
+                path: safeName,
+                data: base64Data,
+                directory: 'DOCUMENTS',
+                recursive: true
+              });
+              if (Share && writeRes && writeRes.uri) {
+                await Share.share({
+                  title: safeName,
+                  text: safeName,
+                  url: writeRes.uri,
+                  dialogTitle: '儲存或分享檔案'
+                });
+              } else {
+                alert('已儲存至 Documents：' + safeName);
+              }
+            }
+
+            document.addEventListener('click', async (e) => {
+              const anchor = e.target && e.target.closest ? e.target.closest('a[download]') : null;
+              if (!anchor || !anchor.href) return;
+              e.preventDefault();
+              e.stopPropagation();
+              try {
+                const resp = await fetch(anchor.href);
+                const blob = await resp.blob();
+                const filename = anchor.getAttribute('download') || anchor.href.split('/').pop();
+                await saveAndShareBlob(blob, filename);
+              } catch (err) {
+                console.error('Native download bridge error:', err);
+              }
+            }, true);
+          })();
+          </script>
+          `;
+
+          function patchHtml(dir) {
+            if (!fs.existsSync(dir)) return;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== "android") {
+                patchHtml(full);
+              } else if (entry.isFile() && entry.name === "index.html") {
+                let html = fs.readFileSync(full, "utf8");
+                if (!html.includes("Native download bridge error")) {
+                  html = html.includes("</body>")
+                    ? html.replace("</body>", bridgeScript + "\n</body>")
+                    : html + bridgeScript;
+                  fs.writeFileSync(full, html, "utf8");
+                }
+              }
+            }
+          }
+          patchHtml(".");
+          EOF
+          node /tmp/inject_download_bridge.cjs
+
       - name: Setup Capacitor Android
         run: |
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capacitor/filesystem
+          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capacitor/filesystem @capacitor/share
           npx cap init "bridge." "dev.bridge.editor" --web-dir dist
           npx cap add android
           npx cap sync android
+
 
       - name: Build Debug APK
         run: |
