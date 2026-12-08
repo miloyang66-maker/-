@@ -16,14 +16,20 @@ jobs:
 
       - name: Unzip project archive
         run: |
-          shopt -s extglob
-          unzip -o *.zip
-          rm -f *.zip
-          SUBDIR=$(find . -maxdepth 2 -name "package.json" -not -path "./node_modules/*" | head -n 1 | xargs dirname 2>/dev/null)
-          if [ -n "$SUBDIR" ] && [ "$SUBDIR" != "." ]; then
-            mv "$SUBDIR"/* "$SUBDIR"/.[!.]* . 2>/dev/null || true
-            rmdir "$SUBDIR" 2>/dev/null || true
+          ls -la
+          for z in *.zip; do
+            [ -e "$z" ] && unzip -o "$z" && rm -f "$z"
+          done
+          PKG_PATH=$(find . -maxdepth 4 -name "package.json" -not -path "./node_modules/*" | head -n 1)
+          echo "Found package.json at: $PKG_PATH"
+          if [ -n "$PKG_PATH" ]; then
+            PROJ_DIR=$(dirname "$PKG_PATH")
+            if [ "$PROJ_DIR" != "." ]; then
+              cp -rn "$PROJ_DIR"/. .
+              rm -rf "$PROJ_DIR"
+            fi
           fi
+          ls -la
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -38,7 +44,7 @@ jobs:
 
       - name: Install frontend dependencies and build
         run: |
-          npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+          npm install --legacy-peer-deps
           npm run build
 
       - name: Setup Capacitor Android
