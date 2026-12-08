@@ -135,63 +135,6 @@ jobs:
             }
 
             async function saveAndShareBlob(blob, filename) {
-              const safeName = (filename || ('bridge-export-' + Date.now())).replace(/[\\\\/:*?"<>|]/g, '_');
-              const base64Data = await blobToBase64(blob);
-              const writeRes = await Filesystem.writeFile({
-                path: safeName,
-                data: base64Data,
-                directory: 'DOCUMENTS',
-                recursive: true
-              });
-              if (Share && writeRes && writeRes.uri) {
-                await Share.share({
-                  title: safeName,
-                  text: safeName,
-                  url: writeRes.uri,
-                  dialogTitle: '儲存或分享檔案'
-                });
-              } else {
-                alert('已儲存至 Documents：' + safeName);
-              }
-            }
-      - name: Inject native download & share bridge
-        run: |
-          cat << 'EOF' > /tmp/inject_download_bridge.cjs
-          const fs = require("fs");
-          const path = require("path");
-
-          const bridgeScript = `
-          <script>
-          (function () {
-            const cap = window.Capacitor;
-            const Filesystem = cap && cap.Plugins && cap.Plugins.Filesystem;
-            const Share = cap && cap.Plugins && cap.Plugins.Share;
-            if (!Filesystem) return;
-
-            const blobMap = new Map();
-            const origCreateObjectURL = URL.createObjectURL.bind(URL);
-            URL.createObjectURL = function (obj) {
-              const url = origCreateObjectURL(obj);
-              try {
-                if (obj instanceof Blob) blobMap.set(url, obj);
-              } catch (_) {}
-              return url;
-            };
-
-            function blobToBase64(blob) {
-              return new Promise((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onloadend = () => {
-                  const res = String(reader.result || '');
-                  const idx = res.indexOf(',');
-                  resolve(idx >= 0 ? res.slice(idx + 1) : res);
-                };
-                reader.onerror = reject;
-                reader.readAsDataURL(blob);
-              });
-            }
-
-            async function saveAndShareBlob(blob, filename) {
               const safeName = (filename || ('bridge-pack-' + Date.now() + '.mcpack')).replace(/[\\\\/:*?"<>|]/g, '_');
               const base64Data = await blobToBase64(blob);
               const writeRes = await Filesystem.writeFile({
@@ -224,6 +167,18 @@ jobs:
               return true;
             }
 
+            // 攔截 window.open（如果是 blob: 或下載網址就轉交原生分享/存檔）
+            const origOpen = window.open.bind(window);
+            window.open = function (url, target, features) {
+              if (typeof url === 'string' && (url.startsWith('blob:') || url.includes('download') || url.endsWith('.mcpack') || url.endsWith('.zip'))) {
+                handleUrlDownload(url).catch((e) => {
+                  alert('window.open 攔截失敗：' + (e && e.message ? e.message : e));
+                });
+                return null;
+              }
+              return origOpen(url, target, features);
+            };
+
             const origClick = HTMLAnchorElement.prototype.click;
             HTMLAnchorElement.prototype.click = function () {
               if (this.hasAttribute('download') || (this.href && this.href.startsWith('blob:'))) {
@@ -249,7 +204,6 @@ jobs:
               }
             }, true);
 
-            // 攔截 File System Access API (showSaveFilePicker)
             if (typeof window.showSaveFilePicker === 'function') {
               window.showSaveFilePicker = async function (opts) {
                 const suggestedName = (opts && opts.suggestedName) || ('bridge-export-' + Date.now() + '.zip');
@@ -277,6 +231,22 @@ jobs:
                 };
               };
             }
+
+            // 捕捉未處理的錯誤與 Promise 拒絕，避免靜默失敗
+            let lastErrTime = 0;
+            function notifyErr(msg) {
+              const now = Date.now();
+              if (now - lastErrTime < 1500) return;
+              lastErrTime = now;
+              alert('偵測到錯誤：' + msg);
+            }
+            window.addEventListener('error', (e) => {
+              notifyErr((e && e.message) || '未知錯誤');
+            });
+            window.addEventListener('unhandledrejection', (e) => {
+              const reason = e && e.reason;
+              notifyErr((reason && (reason.message || String(reason))) || 'Promise 錯誤');
+            });
           })();
           </script>
           `;
@@ -289,7 +259,7 @@ jobs:
                 patchHtml(full);
               } else if (entry.isFile() && entry.name === "index.html") {
                 let html = fs.readFileSync(full, "utf8");
-                if (!html.includes("showSaveFilePicker")) {
+                if (!html.includes("偵測到錯誤：")) {
                   html = html.includes("</body>")
                     ? html.replace("</body>", bridgeScript + "\n</body>")
                     : html + bridgeScript;
@@ -301,6 +271,7 @@ jobs:
           patchHtml(".");
           EOF
           node /tmp/inject_download_bridge.cjs
+
 
 
       - name: Setup Capacitor Android
