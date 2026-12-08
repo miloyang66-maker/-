@@ -90,6 +90,33 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Fix mobile top bar overlap
+        run: |
+          cat << 'EOF' > /tmp/patch_css.cjs
+          const fs = require("fs");
+          const path = require("path");
+          const cssFix = `
+          /* 避免手機狀態列與頂部工具列重疊 */
+          body {
+            padding-top: env(safe-area-inset-top, 28px) !important;
+            box-sizing: border-box;
+          }
+          `;
+          function walk(dir) {
+            if (!fs.existsSync(dir)) return;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory() && entry.name !== "node_modules" && entry.name !== "android") {
+                walk(full);
+              } else if (entry.isFile() && (entry.name === "main.css" || entry.name === "index.css" || entry.name === "App.css")) {
+                fs.appendFileSync(full, cssFix);
+              }
+            }
+          }
+          walk(".");
+          EOF
+          node /tmp/patch_css.cjs
+
       - name: Install frontend dependencies and build
         run: |
           npm install --legacy-peer-deps
