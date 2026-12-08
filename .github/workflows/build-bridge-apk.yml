@@ -154,6 +154,63 @@ jobs:
                 alert('已儲存至 Documents：' + safeName);
               }
             }
+      - name: Inject native download & share bridge
+        run: |
+          cat << 'EOF' > /tmp/inject_download_bridge.cjs
+          const fs = require("fs");
+          const path = require("path");
+
+          const bridgeScript = `
+          <script>
+          (function () {
+            const cap = window.Capacitor;
+            const Filesystem = cap && cap.Plugins && cap.Plugins.Filesystem;
+            const Share = cap && cap.Plugins && cap.Plugins.Share;
+            if (!Filesystem) return;
+
+            const blobMap = new Map();
+            const origCreateObjectURL = URL.createObjectURL.bind(URL);
+            URL.createObjectURL = function (obj) {
+              const url = origCreateObjectURL(obj);
+              try {
+                if (obj instanceof Blob) blobMap.set(url, obj);
+              } catch (_) {}
+              return url;
+            };
+
+            function blobToBase64(blob) {
+              return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                  const res = String(reader.result || '');
+                  const idx = res.indexOf(',');
+                  resolve(idx >= 0 ? res.slice(idx + 1) : res);
+                };
+                reader.onerror = reject;
+                reader.readAsDataURL(blob);
+              });
+            }
+
+            async function saveAndShareBlob(blob, filename) {
+              const safeName = (filename || ('bridge-pack-' + Date.now() + '.mcpack')).replace(/[\\\\/:*?"<>|]/g, '_');
+              const base64Data = await blobToBase64(blob);
+              const writeRes = await Filesystem.writeFile({
+                path: safeName,
+                data: base64Data,
+                directory: 'DOCUMENTS',
+                recursive: true
+              });
+              if (Share && writeRes && writeRes.uri) {
+                await Share.share({
+                  title: safeName,
+                  text: safeName,
+                  url: writeRes.uri,
+                  dialogTitle: '儲存或分享模組檔案'
+                });
+              } else {
+                alert('已儲存至 Documents：' + safeName);
+              }
+            }
 
             async function handleUrlDownload(href, suggestedName) {
               if (!href) return false;
@@ -171,7 +228,7 @@ jobs:
             HTMLAnchorElement.prototype.click = function () {
               if (this.hasAttribute('download') || (this.href && this.href.startsWith('blob:'))) {
                 handleUrlDownload(this.href, this.getAttribute('download')).catch((e) => {
-                  console.error('Anchor click intercept failed:', e);
+                  alert('下載攔截失敗：' + (e && e.message ? e.message : e));
                 });
                 return;
               }
@@ -188,9 +245,38 @@ jobs:
               try {
                 await handleUrlDownload(anchor.href, anchor.getAttribute('download'));
               } catch (err) {
-                console.error('Native download bridge error:', err);
+                alert('下載攔截失敗：' + (err && err.message ? err.message : err));
               }
             }, true);
+
+            // 攔截 File System Access API (showSaveFilePicker)
+            if (typeof window.showSaveFilePicker === 'function') {
+              window.showSaveFilePicker = async function (opts) {
+                const suggestedName = (opts && opts.suggestedName) || ('bridge-export-' + Date.now() + '.zip');
+                let chunks = [];
+                return {
+                  kind: 'file',
+                  name: suggestedName,
+                  async createWritable() {
+                    return {
+                      async write(data) {
+                        if (data && typeof data === 'object' && 'data' in data) {
+                          chunks.push(data.data);
+                        } else {
+                          chunks.push(data);
+                        }
+                      },
+                      async seek() {},
+                      async truncate() {},
+                      async close() {
+                        const blob = new Blob(chunks);
+                        await saveAndShareBlob(blob, suggestedName);
+                      }
+                    };
+                  }
+                };
+              };
+            }
           })();
           </script>
           `;
@@ -203,7 +289,7 @@ jobs:
                 patchHtml(full);
               } else if (entry.isFile() && entry.name === "index.html") {
                 let html = fs.readFileSync(full, "utf8");
-                if (!html.includes("Native download bridge error")) {
+                if (!html.includes("showSaveFilePicker")) {
                   html = html.includes("</body>")
                     ? html.replace("</body>", bridgeScript + "\n</body>")
                     : html + bridgeScript;
