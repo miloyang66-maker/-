@@ -38,10 +38,38 @@ jobs:
           node -e '
             const fs = require("fs");
             let code = fs.readFileSync("vite.config.ts", "utf8");
-            code = code.replace(/\/\*+\s*VitePWA\(/g, "VitePWA(").replace(/\}\)\s*\*+\//g, "})");
-            code = code.replace(/VitePWA\(\{[\s\S]*?\n\s*\}\),?/g, "");
+            // 移除獨立成行的 /* 或 */
+            code = code.replace(/^\s*\/\*+\s*$/gm, "");
+            code = code.replace(/^\s*\*+\/\s*$/gm, "");
+            // 移除 VitePWA(...) 呼叫區塊（含尾端逗號）
+            const idx = code.indexOf("VitePWA(");
+            if (idx !== -1) {
+              let start = idx;
+              while (start > 0 && code[start - 1] !== "\n") start--;
+              const openParen = code.indexOf("(", idx);
+              let depth = 0;
+              let end = openParen;
+              for (; end < code.length; end++) {
+                if (code[end] === "(") depth++;
+                else if (code[end] === ")") {
+                  depth--;
+                  if (depth === 0) {
+                    end++;
+                    break;
+                  }
+                }
+              }
+              if (code[end] === ",") end++;
+              if (code[end] === "\r") end++;
+              if (code[end] === "\n") end++;
+              code = code.slice(0, start) + code.slice(end);
+            }
+            // 再次清理殘留的 /* 或 */
+            code = code.replace(/^\s*\/\*+\s*$/gm, "");
+            code = code.replace(/^\s*\*+\/\s*$/gm, "");
             fs.writeFileSync("vite.config.ts", code);
           '
+
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
